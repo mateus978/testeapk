@@ -33,6 +33,9 @@ class ScreenshotAccessibilityService : AccessibilityService() {
         @Volatile
         var isStreaming: Boolean = false
             private set
+
+        @Volatile
+        private var wantStreaming = false
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -45,6 +48,8 @@ class ScreenshotAccessibilityService : AccessibilityService() {
         instance = this
         StreamServer.init(applicationContext)
         Log.d(TAG, "serviço de acessibilidade conectado")
+        // Se o sistema reiniciar o serviço (bloqueio/desbloqueio), retoma a transmissão.
+        if (wantStreaming) startStreaming()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
@@ -52,13 +57,14 @@ class ScreenshotAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onDestroy() {
-        stopStreaming()
+        stopInternal()
         instance = null
         super.onDestroy()
     }
 
     fun startStreaming() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        wantStreaming = true
         if (streaming) return
         streaming = true
         isStreaming = true
@@ -72,6 +78,11 @@ class ScreenshotAccessibilityService : AccessibilityService() {
     }
 
     fun stopStreaming() {
+        wantStreaming = false
+        stopInternal()
+    }
+
+    private fun stopInternal() {
         streaming = false
         isStreaming = false
         handler.removeCallbacksAndMessages(null)

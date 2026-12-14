@@ -3,6 +3,7 @@ package com.gelado.telalocal
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import android.util.Log
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStream
@@ -55,6 +56,7 @@ object StreamServer {
         running = true
         frames.set(0)
         lastError = null
+        Log.d("TelaLocal", "iniciando servidor HTTP")
         acceptThread = Thread({ acceptLoop() }, "TelaLocalHttp").apply {
             isDaemon = true
             start()
@@ -78,6 +80,7 @@ object StreamServer {
             socket.reuseAddress = true
             socket.bind(InetSocketAddress(PORT))
             serverSocket = socket
+            Log.d("TelaLocal", "servidor ouvindo na porta $PORT")
             while (running) {
                 val client = try {
                     socket.accept()
@@ -90,7 +93,8 @@ object StreamServer {
                 }
             }
         } catch (t: Throwable) {
-            lastError = "servidor: ${t.message}"
+            lastError = "servidor: ${t.javaClass.simpleName} ${t.message}"
+            Log.e("TelaLocal", "falha ao abrir servidor", t)
         } finally {
             running = false
         }
