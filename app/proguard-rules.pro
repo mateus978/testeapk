@@ -1,0 +1,2 @@
+﻿-keep class io.ktor.** { *; }
+-dontwarn org.slf4j.**
