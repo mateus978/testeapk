@@ -118,7 +118,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun ensureNotificationPermissionThenStart(resultCode: Int, data: Intent) {
-        val start = {
+        val start: () -> Unit = {
             val i = Intent(this, ScreenCaptureService::class.java).apply {
                 action = ScreenCaptureService.ACTION_START
                 putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, resultCode)
