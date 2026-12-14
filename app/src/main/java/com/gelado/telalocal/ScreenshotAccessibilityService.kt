@@ -83,11 +83,15 @@ class ScreenshotAccessibilityService : AccessibilityService() {
     }
 
     private fun stopInternal() {
+        val wasStreaming = streaming
         streaming = false
         isStreaming = false
         handler.removeCallbacksAndMessages(null)
         inFlight = false
-        StreamServer.stop()
+        // Só para o servidor se ele estiver no modo discreto (não derruba o modo rápido).
+        if (wasStreaming || StreamServer.mode == "discrete") {
+            StreamServer.stop("discrete")
+        }
         Log.d(TAG, "stream discreto parado")
     }
 
