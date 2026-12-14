@@ -96,6 +96,7 @@ class ScreenCaptureService : Service() {
                 val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
                 try {
                     StreamServer.latestFrame.set(imageToJpeg(image))
+                    StreamServer.frames.incrementAndGet()
                 } catch (_: Throwable) {
                     // ignora frame com erro
                 } finally {
@@ -115,6 +116,9 @@ class ScreenCaptureService : Service() {
             handler
         )
 
+        StreamServer.init(applicationContext)
+        StreamServer.mode = "fast"
+        StreamServer.lastError = null
         StreamServer.start()
         isRunning = true
     }

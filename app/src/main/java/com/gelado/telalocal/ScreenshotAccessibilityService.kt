@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import androidx.annotation.RequiresApi
@@ -14,12 +15,14 @@ import java.io.ByteArrayOutputStream
 /**
  * Modo "discreto": transmite a tela tirando capturas pela API de acessibilidade.
  * Vantagem: não mostra o indicador de captura de tela nem notificação fixa.
- * Desvantagem: taxa de quadros baixa (~1 a 3 fps) e precisa da permissão de Acessibilidade.
+ * Desvantagem: taxa de quadros baixa (~1 a 2 fps) e precisa da permissão de Acessibilidade.
  */
 class ScreenshotAccessibilityService : AccessibilityService() {
 
     companion object {
-        private const val FRAME_DELAY_MS = 500L
+        private const val TAG = "TelaLocal"
+        private const val MIN_DELAY_MS = 400L
+        private const val MAX_DELAY_MS = 3000L
         private const val MAX_WIDTH = 720
         private const val JPEG_QUALITY = 60
 
@@ -30,18 +33,18 @@ class ScreenshotAccessibilityService : AccessibilityService() {
         @Volatile
         var isStreaming: Boolean = false
             private set
-
-        val isConnected: Boolean
-            get() = instance != null
     }
 
     private val handler = Handler(Looper.getMainLooper())
     private var streaming = false
     private var inFlight = false
+    private var delayMs = MIN_DELAY_MS
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        StreamServer.init(applicationContext)
+        Log.d(TAG, "serviço de acessibilidade conectado")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
@@ -59,7 +62,12 @@ class ScreenshotAccessibilityService : AccessibilityService() {
         if (streaming) return
         streaming = true
         isStreaming = true
+        delayMs = MIN_DELAY_MS
+        StreamServer.init(applicationContext)
+        StreamServer.mode = "discrete"
+        StreamServer.lastError = null
         StreamServer.start()
+        Log.d(TAG, "iniciando stream discreto")
         schedule(0L)
     }
 
@@ -69,11 +77,12 @@ class ScreenshotAccessibilityService : AccessibilityService() {
         handler.removeCallbacksAndMessages(null)
         inFlight = false
         StreamServer.stop()
+        Log.d(TAG, "stream discreto parado")
     }
 
-    private fun schedule(delayMs: Long) {
+    private fun schedule(delay: Long) {
         if (!streaming) return
-        handler.postDelayed({ capture() }, delayMs)
+        handler.postDelayed({ capture() }, delay)
     }
 
     private fun capture() {
@@ -81,40 +90,65 @@ class ScreenshotAccessibilityService : AccessibilityService() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         inFlight = true
 
-        takeScreenshot(
-            Display.DEFAULT_DISPLAY,
-            ContextCompat.getMainExecutor(this),
-            object : TakeScreenshotCallback {
-                override fun onSuccess(result: ScreenshotResult) {
-                    inFlight = false
-                    try {
-                        publish(result)
-                    } catch (_: Throwable) {
-                        // ignora frame com erro
+        try {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                ContextCompat.getMainExecutor(this),
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(result: ScreenshotResult) {
+                        inFlight = false
+                        try {
+                            publish(result)
+                            StreamServer.lastError = null
+                            delayMs = MIN_DELAY_MS
+                        } catch (t: Throwable) {
+                            StreamServer.lastError = "frame: ${t.javaClass.simpleName} ${t.message}"
+                            Log.w(TAG, "erro ao publicar frame", t)
+                        }
+                        schedule(delayMs)
                     }
-                    schedule(FRAME_DELAY_MS)
-                }
 
-                override fun onFailure(errorCode: Int) {
-                    inFlight = false
-                    val wait = if (errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) 900L else 1500L
-                    schedule(wait)
+                    override fun onFailure(errorCode: Int) {
+                        inFlight = false
+                        val msg = when (errorCode) {
+                            ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT -> "intervalo curto"
+                            ERROR_TAKE_SCREENSHOT_INVALID_DISPLAY -> "display inválido"
+                            ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS -> "sem acesso"
+                            else -> "erro $errorCode"
+                        }
+                        StreamServer.lastError = msg
+                        Log.w(TAG, "takeScreenshot falhou: $msg")
+
+                        delayMs = if (errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
+                            (delayMs * 3 / 2).coerceAtMost(MAX_DELAY_MS)
+                        } else {
+                            1500L
+                        }
+                        schedule(delayMs)
+                    }
                 }
-            }
-        )
+            )
+        } catch (t: Throwable) {
+            inFlight = false
+            StreamServer.lastError = "chamada: ${t.javaClass.simpleName} ${t.message}"
+            Log.e(TAG, "erro ao chamar takeScreenshot", t)
+            delayMs = (delayMs * 3 / 2).coerceAtMost(MAX_DELAY_MS)
+            schedule(delayMs)
+        }
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
     private fun publish(result: ScreenshotResult) {
         val buffer = result.hardwareBuffer
         try {
-            val hardwareBitmap = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace) ?: return
+            val hardwareBitmap = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
+                ?: throw IllegalStateException("wrapHardwareBuffer retornou null")
             val softwareBitmap = hardwareBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                ?: throw IllegalStateException("copy retornou null")
             hardwareBitmap.recycle()
-            if (softwareBitmap != null) {
-                StreamServer.latestFrame.set(toJpeg(softwareBitmap))
-                softwareBitmap.recycle()
-            }
+            StreamServer.latestFrame.set(toJpeg(softwareBitmap))
+            softwareBitmap.recycle()
+            StreamServer.frames.incrementAndGet()
         } finally {
             buffer.close()
         }
