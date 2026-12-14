@@ -1,3 +1,5 @@
 ﻿<resources>
     <string name="app_name">Tela Local</string>
+    <string name="accessibility_summary">Permite transmitir a tela sem o indicador de captura</string>
+    <string name="accessibility_description">Usado pelo Tela Local no modo discreto para tirar capturas da tela e mostrar no navegador dos aparelhos da mesma rede. Nenhum dado é enviado para fora da rede local e nada é gravado no armazenamento.</string>
 </resources>

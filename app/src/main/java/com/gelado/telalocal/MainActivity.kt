@@ -2,16 +2,18 @@
 
 import android.Manifest
 import android.app.Activity
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.widget.Button
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -20,41 +22,36 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var statusText: TextView
     private lateinit var urlText: TextView
-    private lateinit var startButton: Button
-    private lateinit var stopButton: Button
+    private lateinit var modoRapido: Button
+    private lateinit var modoDiscreto: Button
+    private lateinit var parar: Button
+
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private val refreshTask = object : Runnable {
+        override fun run() {
+            refreshUi()
+            uiHandler.postDelayed(this, 1000)
+        }
+    }
+
+    private var pendingStart: (() -> Unit)? = null
 
     private val projectionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
-            ensureNotificationPermissionThenStart(result.resultCode, result.data!!)
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            ensureNotificationPermissionThenStart(result.resultCode, data)
         } else {
-            statusText.text = "Permissão de captura negada"
+            toast("Permissão de captura negada")
         }
     }
 
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { _ ->
-        // Se negar, o serviço ainda pode rodar, mas a notificação pode não aparecer em alguns aparelhos.
+    ) {
         pendingStart?.invoke()
         pendingStart = null
-    }
-
-    private var pendingStart: (() -> Unit)? = null
-
-    private val statusReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            val running = intent?.getBooleanExtra(ScreenCaptureService.EXTRA_RUNNING, false) ?: false
-            val url = intent?.getStringExtra(ScreenCaptureService.EXTRA_URL)
-            if (running) {
-                statusText.text = "Transmitindo"
-                urlText.text = "Link: ${url ?: "-"}"
-            } else {
-                statusText.text = "Parado"
-                urlText.text = "Link: -"
-            }
-        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -63,32 +60,56 @@ class MainActivity : AppCompatActivity() {
 
         statusText = findViewById(R.id.statusText)
         urlText = findViewById(R.id.urlText)
-        startButton = findViewById(R.id.startButton)
-        stopButton = findViewById(R.id.stopButton)
+        modoRapido = findViewById(R.id.modoRapido)
+        modoDiscreto = findViewById(R.id.modoDiscreto)
+        parar = findViewById(R.id.pararButton)
 
-        startButton.setOnClickListener { requestProjection() }
-        stopButton.setOnClickListener {
-            val i = Intent(this, ScreenCaptureService::class.java).apply {
-                action = ScreenCaptureService.ACTION_STOP
-            }
-            startService(i)
+        modoRapido.setOnClickListener {
+            ScreenshotAccessibilityService.instance?.stopStreaming()
+            requestProjection()
+        }
+
+        modoDiscreto.setOnClickListener {
+            startDiscreteMode()
+        }
+
+        parar.setOnClickListener {
+            stopFastMode()
+            ScreenshotAccessibilityService.instance?.stopStreaming()
+            refreshUi()
         }
     }
 
-    override fun onStart() {
-        super.onStart()
-        val filter = IntentFilter(ScreenCaptureService.ACTION_STATUS)
-        ContextCompat.registerReceiver(this, statusReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        // pede status atual
-        val i = Intent(this, ScreenCaptureService::class.java).apply {
-            action = ScreenCaptureService.ACTION_QUERY_STATUS
-        }
-        startService(i)
+    override fun onResume() {
+        super.onResume()
+        refreshUi()
+        uiHandler.removeCallbacks(refreshTask)
+        uiHandler.post(refreshTask)
     }
 
-    override fun onStop() {
-        super.onStop()
-        unregisterReceiver(statusReceiver)
+    override fun onPause() {
+        super.onPause()
+        uiHandler.removeCallbacks(refreshTask)
+    }
+
+    private fun refreshUi() {
+        val fast = ScreenCaptureService.isRunning
+        val discrete = ScreenshotAccessibilityService.isStreaming
+        val streaming = fast || discrete
+
+        statusText.text = when {
+            fast -> "Transmitindo · modo rápido (com indicador do Android)"
+            discrete -> "Transmitindo · modo discreto (sem indicador)"
+            isAccessibilityEnabled() -> "Parado · acessibilidade já ativada"
+            else -> "Parado"
+        }
+
+        val url = if (streaming) StreamServer.url() else null
+        urlText.text = if (url != null) "Link: $url" else "Link: -"
+
+        modoRapido.isEnabled = !streaming
+        modoDiscreto.isEnabled = !streaming
+        parar.isEnabled = streaming
     }
 
     private fun requestProjection() {
@@ -97,13 +118,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun ensureNotificationPermissionThenStart(resultCode: Int, data: Intent) {
-        val startAction = {
+        val start = {
             val i = Intent(this, ScreenCaptureService::class.java).apply {
                 action = ScreenCaptureService.ACTION_START
                 putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, resultCode)
                 putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, data)
             }
             ContextCompat.startForegroundService(this, i)
+            uiHandler.postDelayed({ refreshUi() }, 600)
         }
 
         if (Build.VERSION.SDK_INT >= 33) {
@@ -111,11 +133,54 @@ class MainActivity : AppCompatActivity() {
                 this, Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
-                pendingStart = startAction
+                pendingStart = start
                 notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 return
             }
         }
-        startAction()
+        start()
+    }
+
+    private fun startDiscreteMode() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            toast("Este modo precisa de Android 11 ou superior")
+            return
+        }
+
+        if (!isAccessibilityEnabled()) {
+            toast("Ative o serviço \"Tela Local\" em Acessibilidade")
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            return
+        }
+
+        val service = ScreenshotAccessibilityService.instance
+        if (service == null) {
+            toast("Serviço de acessibilidade iniciando, tente de novo em instantes")
+            return
+        }
+
+        stopFastMode()
+        service.startStreaming()
+        uiHandler.postDelayed({ refreshUi() }, 500)
+    }
+
+    private fun stopFastMode() {
+        val i = Intent(this, ScreenCaptureService::class.java).apply {
+            action = ScreenCaptureService.ACTION_STOP
+        }
+        startService(i)
+    }
+
+    private fun isAccessibilityEnabled(): Boolean {
+        val expected = "$packageName/${ScreenshotAccessibilityService::class.java.name}"
+        val enabled = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
+    }
+
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 }
