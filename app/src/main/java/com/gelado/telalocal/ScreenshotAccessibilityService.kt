@@ -1,10 +1,12 @@
 package com.gelado.telalocal
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
@@ -39,6 +41,7 @@ class ScreenshotAccessibilityService : AccessibilityService() {
     private var streaming = false
     private var inFlight = false
     private var delayMs = MIN_DELAY_MS
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -67,8 +70,36 @@ class ScreenshotAccessibilityService : AccessibilityService() {
         StreamServer.mode = "discrete"
         StreamServer.lastError = null
         StreamServer.start()
+        acquireWakeLock()
         Log.d(TAG, "iniciando stream discreto")
         schedule(0L)
+    }
+
+    /**
+     * Mantém a tela ligada: a API de captura não funciona com o aparelho bloqueado/desligado.
+     */
+    @Suppress("DEPRECATION")
+    private fun acquireWakeLock() {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            val lock = pm.newWakeLock(
+                PowerManager.SCREEN_DIM_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                "TelaLocal:discrete"
+            )
+            lock.setReferenceCounted(false)
+            lock.acquire()
+            wakeLock = lock
+        } catch (t: Throwable) {
+            Log.w(TAG, "não foi possível manter a tela ligada", t)
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            wakeLock?.release()
+        } catch (_: Throwable) {
+        }
+        wakeLock = null
     }
 
     fun stopStreaming() {
@@ -76,6 +107,7 @@ class ScreenshotAccessibilityService : AccessibilityService() {
         isStreaming = false
         handler.removeCallbacksAndMessages(null)
         inFlight = false
+        releaseWakeLock()
         StreamServer.stop()
         Log.d(TAG, "stream discreto parado")
     }

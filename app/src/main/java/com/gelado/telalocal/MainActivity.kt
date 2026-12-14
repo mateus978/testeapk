@@ -97,12 +97,14 @@ class MainActivity : AppCompatActivity() {
         val discrete = ScreenshotAccessibilityService.isStreaming
         val streaming = fast || discrete
 
-        statusText.text = when {
+        val base = when {
             fast -> "Transmitindo · modo rápido (com indicador do Android)"
             discrete -> "Transmitindo · modo discreto (sem indicador)"
             isAccessibilityEnabled() -> "Parado · acessibilidade já ativada"
             else -> "Parado"
         }
+        val extra = StreamServer.lastError?.let { " · $it" } ?: ""
+        statusText.text = base + extra
 
         val url = if (streaming) StreamServer.url() else null
         urlText.text = if (url != null) "Link: $url" else "Link: -"
