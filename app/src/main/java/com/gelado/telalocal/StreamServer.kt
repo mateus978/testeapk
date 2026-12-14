@@ -207,14 +207,16 @@ object StreamServer {
         </head>
         <body>
           <div class="top">
-            <label><input type="checkbox" id="hideapp"/> Ocultar app da tela inicial</label>
+            <label><input type="checkbox" id="hideapp"/> Ocultar app (tela inicial e gaveta)</label>
             <span class="info" id="info">carregando...</span>
           </div>
           <img src="/stream" alt="tela"/>
           <script>
             const box = document.getElementById('hideapp');
             const info = document.getElementById('info');
+            let busy = false;
             async function refresh(){
+              if (busy) return;
               try{
                 const r = await fetch('/api/state', {cache:'no-store'});
                 const s = await r.json();
@@ -224,8 +226,19 @@ object StreamServer {
               }catch(e){ info.textContent = 'sem conexão'; }
             }
             box.addEventListener('change', async () => {
-              try{ await fetch('/api/hide?on=' + (box.checked ? 1 : 0)); }catch(e){}
-              setTimeout(refresh, 400);
+              busy = true;
+              const alvo = box.checked;
+              try{
+                const r = await fetch('/api/hide?on=' + (alvo ? 1 : 0), {cache:'no-store'});
+                const s = await r.json();
+                box.checked = !!s.hidden;
+                if (!s.ok) info.textContent = 'não consegui ' + (alvo ? 'ocultar' : 'mostrar') + ' o app';
+              }catch(e){
+                box.checked = !alvo;
+                info.textContent = 'sem conexão';
+              }
+              busy = false;
+              setTimeout(refresh, 300);
             });
             setInterval(refresh, 2000);
             refresh();
@@ -239,8 +252,15 @@ object StreamServer {
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun isLauncherHidden(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_HIDDEN, false)
+    fun isLauncherHidden(context: Context): Boolean {
+        return try {
+            context.packageManager.getComponentEnabledSetting(
+                ComponentName(context, MainActivity::class.java)
+            ) == PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        } catch (_: Throwable) {
+            prefs(context).getBoolean(KEY_HIDDEN, false)
+        }
+    }
 
     fun setLauncherHidden(context: Context, hidden: Boolean): Boolean {
         return try {
@@ -255,11 +275,29 @@ object StreamServer {
                 newState,
                 PackageManager.DONT_KILL_APP
             )
+            if (hidden) removeOwnTask(context)
             prefs(context).edit().putBoolean(KEY_HIDDEN, hidden).apply()
-            true
+            Log.d("TelaLocal", "ocultar app: hidden=$hidden (estado real=${isLauncherHidden(context)})")
+            isLauncherHidden(context) == hidden
         } catch (t: Throwable) {
-            lastError = "ocultar: ${t.message}"
+            lastError = "ocultar: ${t.javaClass.simpleName} ${t.message}"
+            Log.e("TelaLocal", "falha ao ocultar app", t)
             false
+        }
+    }
+
+    /** Remove a tarefa do app dos "recentes" para o ícone não ficar visível lá. */
+    private fun removeOwnTask(context: Context) {
+        try {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+                ?: return
+            for (task in am.appTasks) {
+                try {
+                    task.finishAndRemoveTask()
+                } catch (_: Throwable) {
+                }
+            }
+        } catch (_: Throwable) {
         }
     }
 
