@@ -11,8 +11,8 @@ android {
         applicationId = "com.gelado.telalocal"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.4"
+        versionCode = 6
+        versionName = "1.5"
     }
 
     buildTypes {
@@ -43,6 +43,7 @@ dependencies {
     implementation("io.ktor:ktor-server-core-jvm:2.3.12")
     implementation("io.ktor:ktor-server-cio-jvm:2.3.12")
 }
+
 
 
 

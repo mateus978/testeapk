@@ -127,7 +127,8 @@ class ScreenCaptureService : Service() {
         val wasRunning = isRunning
         isRunning = false
 
-        StreamServer.stop()
+        // Só para o servidor se ele estiver no modo rápido (não derruba o modo discreto).
+        StreamServer.stop("fast")
 
         try { virtualDisplay?.release() } catch (_: Throwable) {}
         virtualDisplay = null

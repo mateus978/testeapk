@@ -157,7 +157,8 @@ object StreamServer {
     }
 
     @Synchronized
-    fun stop() {
+    fun stop(expectedMode: String? = null) {
+        if (expectedMode != null && mode != expectedMode) return
         try { engine?.stop(500, 1000) } catch (_: Throwable) {}
         engine = null
         latestFrame.set(null)
