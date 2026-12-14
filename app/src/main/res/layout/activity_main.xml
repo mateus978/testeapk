@@ -60,7 +60,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="Não mostra bolinha nem notificação. Precisa ativar em Acessibilidade, mantém a tela ligada e fica mais lento (1–2 fps)."
+            android:text="Não mostra bolinha nem notificação. Precisa ativar em Acessibilidade e fica mais lento (1–2 fps). A tela precisa estar desbloqueada."
             android:textSize="12sp" />
 
         <Button
