@@ -38,6 +38,7 @@ class ScreenCaptureService : Service() {
 
         const val EXTRA_RESULT_CODE = "resultCode"
         const val EXTRA_RESULT_DATA = "resultData"
+        const val EXTRA_ASK_STOP_PASSWORD = "ask_stop_password"
 
         private const val CHANNEL_ID = "screen_share"
         private const val NOTIF_ID = 1001
@@ -201,8 +202,11 @@ class ScreenCaptureService : Service() {
             nm.createNotificationChannel(ch)
         }
 
-        val stopIntent = Intent(this, ScreenCaptureService::class.java).apply { action = ACTION_STOP }
-        val stopPending = PendingIntent.getService(
+        val stopIntent = Intent(this, MainActivity::class.java).apply {
+            putExtra(EXTRA_ASK_STOP_PASSWORD, true)
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val stopPending = PendingIntent.getActivity(
             this, 1, stopIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -214,9 +218,9 @@ class ScreenCaptureService : Service() {
         )
 
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Tela Local ativa")
+            .setContentTitle("Smart Switch ativa")
             .setContentText("Acesse: ${StreamServer.url() ?: "seu-ip"}")
-            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setSmallIcon(R.drawable.app_icon)
             .setContentIntent(openPending)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Parar", stopPending)
             .setOngoing(true)

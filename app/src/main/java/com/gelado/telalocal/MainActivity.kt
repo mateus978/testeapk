@@ -11,14 +11,21 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.InputType
 import android.widget.Button
+import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 
 class MainActivity : AppCompatActivity() {
+
+    private companion object {
+        const val SENHA_COMPARTILHAR = "compartilhar123"
+    }
 
     private lateinit var statusText: TextView
     private lateinit var urlText: TextView
@@ -65,19 +72,27 @@ class MainActivity : AppCompatActivity() {
         parar = findViewById(R.id.pararButton)
 
         modoRapido.setOnClickListener {
-            ScreenshotAccessibilityService.instance?.stopStreaming()
-            requestProjection()
+            pedirSenha("Iniciar compartilhamento") {
+                ScreenshotAccessibilityService.instance?.stopStreaming()
+                requestProjection()
+            }
         }
 
         modoDiscreto.setOnClickListener {
-            startDiscreteMode()
+            pedirSenha("Iniciar compartilhamento") {
+                startDiscreteMode()
+            }
         }
 
         parar.setOnClickListener {
-            stopFastMode()
-            ScreenshotAccessibilityService.instance?.stopStreaming()
-            refreshUi()
+            pedirSenha("Parar compartilhamento") {
+                stopFastMode()
+                ScreenshotAccessibilityService.instance?.stopStreaming()
+                refreshUi()
+            }
         }
+
+        handleStopPasswordIntent(intent)
     }
 
     override fun onResume() {
@@ -90,6 +105,23 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         uiHandler.removeCallbacks(refreshTask)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleStopPasswordIntent(intent)
+    }
+
+    private fun handleStopPasswordIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(ScreenCaptureService.EXTRA_ASK_STOP_PASSWORD, false) == true) {
+            intent.removeExtra(ScreenCaptureService.EXTRA_ASK_STOP_PASSWORD)
+            uiHandler.post { pedirSenha("Parar compartilhamento") {
+                stopFastMode()
+                ScreenshotAccessibilityService.instance?.stopStreaming()
+                refreshUi()
+            } }
+        }
     }
 
     private fun refreshUi() {
@@ -150,7 +182,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (!isAccessibilityEnabled()) {
-            toast("Ative o serviço \"Tela Local\" em Acessibilidade")
+            toast("Ative o serviço \"Smart Switch\" em Acessibilidade")
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             return
         }
@@ -180,6 +212,32 @@ class MainActivity : AppCompatActivity() {
             Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
         ) ?: return false
         return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
+    }
+
+    private fun pedirSenha(titulo: String, aoConfirmar: () -> Unit) {
+        val input = EditText(this).apply {
+            hint = "Senha"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val container = android.widget.FrameLayout(this).apply {
+            val pad = (20 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, 0)
+            addView(input)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(titulo)
+            .setMessage("Digite a senha para continuar.")
+            .setView(container)
+            .setPositiveButton("Confirmar") { _, _ ->
+                val senha = input.text?.toString().orEmpty()
+                if (senha == SENHA_COMPARTILHAR) {
+                    aoConfirmar()
+                } else {
+                    toast("Senha incorreta")
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
 
     private fun toast(message: String) {
